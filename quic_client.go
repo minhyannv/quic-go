@@ -19,18 +19,48 @@ import (
 	"github.com/quic-go/quic-go/http3"
 )
 
-func runClient(url string, attempts int, timeout time.Duration) error {
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		return err
+func runClient(
+	url string,
+	attempts int,
+	timeout time.Duration,
+	caFile string,
+	insecure bool,
+	mtls bool,
+	clientCertFile string,
+	clientKeyFile string,
+) error {
+
+	// Keep this intentionally simple and explicit (similar to common examples):
+	// build a RootCAs pool from the provided CA file.
+	tlsConf := &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		InsecureSkipVerify: insecure,
+		NextProtos:         []string{http3.NextProtoH3},
+		KeyLogWriter:       os.Stdout,
 	}
+
+	if !insecure {
+		caCert, err := os.ReadFile(caFile)
+		if err != nil {
+			return fmt.Errorf("os.ReadFile error: %w", err)
+		}
+		caPool := x509.NewCertPool()
+		if !caPool.AppendCertsFromPEM(caCert) {
+			return fmt.Errorf("no valid CA certificates found in %s", caFile)
+		}
+		tlsConf.RootCAs = caPool
+	}
+
+	if mtls {
+		cert, err := tls.LoadX509KeyPair(clientCertFile, clientKeyFile)
+		if err != nil {
+			return err
+		}
+		tlsConf.Certificates = []tls.Certificate{cert}
+	}
+
 	transport := &http3.Transport{
-		TLSClientConfig: &tls.Config{
-			RootCAs:            pool,
-			InsecureSkipVerify: true,
-			KeyLogWriter:       os.Stdout,
-			NextProtos:         []string{http3.NextProtoH3},
-		},
+		TLSClientConfig: tlsConf,
 		QUICConfig: &quic.Config{
 			Tracer: qlog.DefaultConnectionTracer,
 		},
